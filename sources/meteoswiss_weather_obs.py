@@ -30,6 +30,7 @@ a value, use the copy the bot keeps in data/<registry>/.
 """
 import csv
 import io
+import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -112,14 +113,19 @@ def fetch():
     stations = _stations()
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     since = (now - timedelta(hours=HOURS - 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    records = {}
+    records, failed = {}, []
     for abbr in sorted(stations):
         low = abbr.lower()
         try:
             text = _get(f"{BASE}/{low}/ogd-smn_{low}_h_now.csv", "cp1252")
+            records.update(build(stations[abbr], _rows(text), since))
         except urllib.error.HTTPError as e:
-            if e.code == 404:
-                continue  # a listed station with no file today
-            raise
-        records.update(build(stations[abbr], _rows(text), since))
+            if e.code != 404:  # 404: a listed station with no file today
+                failed.append(f"{abbr} ({e})")
+        except (OSError, ValueError) as e:
+            failed.append(f"{abbr} ({e})")  # one bad station must not block the others
+    if failed:
+        if not records:
+            raise RuntimeError("no MeteoSwiss station could be read: " + "; ".join(failed[:5]))
+        print(f"  meteoswiss: skipped {len(failed)} station(s) this run: " + "; ".join(failed[:5]), file=sys.stderr)
     return [{"key": k, "uri": f"urn:{k}", "data": records[k]} for k in sorted(records)]
