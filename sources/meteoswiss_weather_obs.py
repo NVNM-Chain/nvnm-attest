@@ -29,6 +29,7 @@ record from the row for that hour with build() and run scripts/verify.py --json.
 a value, use the copy the bot keeps in data/<registry>/.
 """
 import csv
+import http.client
 import io
 import sys
 import urllib.error
@@ -122,7 +123,7 @@ def fetch():
         except urllib.error.HTTPError as e:
             if e.code != 404:  # 404: a listed station with no file today
                 failed.append(f"{abbr} ({e})")
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             failed.append(f"{abbr} ({e})")  # one bad station must not block the others
     if failed:
         if not records:
