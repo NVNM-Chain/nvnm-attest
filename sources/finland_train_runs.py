@@ -103,14 +103,14 @@ def fetch():
     items = {}
     for day in (now - timedelta(days=1), now):
         for train in _get(f"{API}/{day.strftime('%Y-%m-%d')}"):
-            if train.get("trainCategory") not in PASSENGER:
-                continue
             try:
-                if not finished(train, now):
+                if train.get("trainCategory") not in PASSENGER or not finished(train, now):
                     continue
                 record = build(train)
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # a malformed train must not block the others
+            if record["train"] is None or not record["date"]:
+                continue  # no identity: can't be keyed or verified
             key = f"fintraffic:{record['date']}:{record['train']}"
             items[key] = record
     return [{"key": k, "uri": f"urn:{k}", "data": items[k]} for k in sorted(items)]
