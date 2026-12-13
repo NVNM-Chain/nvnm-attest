@@ -76,7 +76,13 @@ def build(train):
     first, last = rows[0], rows[-1]
     causes = sorted({c.get("thirdCategoryCode") or c.get("detailedCategoryCode") or c.get("categoryCode")
                      for r in rows for c in (r.get("causes") or [])} - {None})
-    stops = [r for r in rows if r.get("commercialStop") and r.get("trainStopping")]
+    visits = []  # consecutive rows at one station (arrival, departure) are one visit; loop runs revisit a station
+    for r in rows:
+        if visits and visits[-1][0].get("stationShortCode") == r.get("stationShortCode"):
+            visits[-1].append(r)
+        else:
+            visits.append([r])
+    stops = [v for v in visits if any(r.get("commercialStop") and r.get("trainStopping") for r in v)]
     return {
         "train": train.get("trainNumber"),
         "date": train.get("departureDate"),
@@ -91,9 +97,9 @@ def build(train):
         "dep_actual": first.get("actualTime"),
         "arr_scheduled": last.get("scheduledTime"),
         "arr_actual": last.get("actualTime"),
-        "arr_delay_min": last.get("differenceInMinutes"),
-        "stops": len({r.get("stationShortCode") for r in stops}),
-        "cancelled_stops": len({r.get("stationShortCode") for r in stops if r.get("cancelled")}),
+        "arr_delay_min": last.get("differenceInMinutes") if last.get("actualTime") else None,  # else a forecast
+        "stops": len(stops),
+        "cancelled_stops": sum(1 for v in stops if any(r.get("cancelled") for r in v)),
         "causes": causes,
     }
 
