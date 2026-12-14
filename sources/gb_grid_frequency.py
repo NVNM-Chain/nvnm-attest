@@ -16,9 +16,11 @@ Don't suggest any official status or that Elexon endorses your bot. Registry des
 Britain's grid frequency, one record per minute with four 15-second readings, from Elexon BMRS open data. Contains
 BMRS data (c) Elexon Limited copyright and database right 2026. Not affiliated with Elexon."
 
-Runs every 5 minutes, anchors once: each run reads the last 30 minutes and SKIP_ANCHORED skips any minute already
+Runs every 5 minutes, anchors once: each run reads the last 30 minutes and SKIP_ANCHORED skips any record already
 in the registry, even after a restart. A minute is anchored once all four readings are in, or once it is 10 minutes
-old (a reading still missing then stays null).
+old (readings still missing then are null; a minute with no readings at all is anchored with all nulls, so gaps in
+the feed are on the record too). If a missing reading arrives later, or Elexon corrects one, that minute is
+anchored again with the new data (same key, new hash), so the chain keeps each version.
 
 Verify a record: request the feed with from=<minute> and to=<minute + 45 s>, pass the readings to build() and run
 scripts/verify.py --json. If Elexon has since corrected a reading, use the copy the bot keeps in data/<registry>/.
@@ -35,7 +37,7 @@ DESCRIPTION = ("Great Britain's grid frequency, one record per minute with four 
 DEFAULT_EVERY = 300         # seconds; readings arrive every 15 s, a run picks up the finished minutes
 BATCH = 1                   # one transaction per minute, 1,440 a day
 PUBLIC = False              # hash only (the data is openly licensed, so True is allowed)
-SKIP_ANCHORED = True        # each run reads the last 30 minutes: anchor each minute once
+SKIP_ANCHORED = True        # each run reads the last 30 minutes: anchor each version of a minute once
 
 API = "https://data.elexon.co.uk/bmrs/api/v1/system/frequency"
 WINDOW = timedelta(minutes=30)
@@ -68,9 +70,9 @@ def fetch():
         when, value = row.get("measurementTime"), row.get("frequency")
         if isinstance(when, str) and isinstance(value, (int, float)) and not isinstance(value, bool):
             readings[when] = float(value)
-    minutes = {when[:17] + "00Z" for when in readings}
     items = []
-    for minute in sorted(minutes):
+    minutes = int((now - since).total_seconds() // 60)  # every whole minute in the window, readings or not
+    for minute in ((since + timedelta(minutes=i)).strftime(FMT) for i in range(minutes)):
         record = build(minute, readings)
         start = datetime.strptime(minute, FMT).replace(tzinfo=timezone.utc)
         complete = None not in record["hz"]
