@@ -85,9 +85,12 @@ def build(station, when, values):
 def fetch():
     stations = {}
     for f in _get("stations").get("features", []):
-        p = f.get("properties") or {}
-        coords = list((f.get("geometry") or {}).get("coordinates") or []) + [None, None]
-        stations[p.get("id")] = {"id": p.get("id"), "name": p.get("name"), "lat": coords[1], "lon": coords[0]}
+        try:
+            p = f.get("properties") or {}
+            coords = list((f.get("geometry") or {}).get("coordinates") or []) + [None, None]
+            stations[p.get("id")] = {"id": p.get("id"), "name": p.get("name"), "lat": coords[1], "lon": coords[0]}
+        except (AttributeError, TypeError, ValueError):
+            continue  # malformed station metadata must not block the others
     items = {}
     for s in _get("stations/data").get("stations", []):
         try:
