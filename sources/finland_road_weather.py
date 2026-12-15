@@ -61,7 +61,7 @@ SENSORS = {                 # Digitraffic sensor id -> field name; the same ids 
     27: "road_condition",   # KELI_1
     29: "warning",          # VAROITUS_1
 }
-ANCHOR = 1                  # the air temperature reading sets the measurement time of a record
+ANCHOR = 1                  # the air temperature reading sets a record's measurement time (else the latest kept one)
 
 
 def _get(path):
@@ -97,8 +97,11 @@ def fetch():
             station = stations.get(s.get("id"))
             values = [v for v in s.get("sensorValues") or [] if isinstance(v, dict)]
             when = next((v.get("measuredTime") for v in values if v.get("id") == ANCHOR), None)
+            if not when:  # no air temperature: use the latest time among the sensors this source keeps
+                when = max((v.get("measuredTime") for v in values
+                            if v.get("id") in SENSORS and isinstance(v.get("measuredTime"), str)), default=None)
             if station is None or not when:
-                continue  # unknown station, or no air temperature reading
+                continue  # unknown station, or none of the kept sensors reported
             items[f"fintraffic-weather:{station['id']}:{when}"] = build(station, when, values)
         except (AttributeError, TypeError, ValueError):
             continue  # a malformed station must not block the others
