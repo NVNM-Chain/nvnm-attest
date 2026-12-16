@@ -31,6 +31,7 @@ with nvnm.merkle_root() in the logged order and run scripts/verify.py --checksum
 month of real-time history.
 """
 import json
+import math
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -50,13 +51,16 @@ FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def build(row):
-    """One record from one row of the feed."""
+    """One record from one row of the feed. Raises ValueError for a level that isn't a finite number."""
+    level = float(row["resultat_obs"])
+    if not math.isfinite(level):
+        raise ValueError("level is not a finite number")
     return {
         "station": row["code_station"],
         "lat": row.get("latitude"),
         "lon": row.get("longitude"),
         "time": row["date_obs"],
-        "level_mm": float(row["resultat_obs"]),
+        "level_mm": level,
         "status": row.get("code_statut"),
         "qualification": row.get("code_qualification_obs"),
     }
