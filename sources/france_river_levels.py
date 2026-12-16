@@ -25,6 +25,11 @@ Runs hourly: each run reads the hour before the last full hour, so slower gauges
 skips a batch already on chain, for example after a restart within the hour (the same readings give the same
 batches). If a reading is corrected later, it is not anchored again: the source reads each hour once.
 
+Gaps: a run that fails (feed down, or the chain unreachable) is retried by the bot about 10 minutes later. If the
+retry falls in the next hour it reads that hour instead, so the failed hour is skipped, or kept only in the batches
+that landed before the failure. The source reads one hour per run on purpose: returning several hours would make
+batches straddle hours and change on every run, so each reading would be anchored several times over.
+
 Verify a record: take a batch from data/<registry>/<date>.jsonl, fetch the feed for its hour, pass each row of
 the batch's stations to build(), check that each rebuilt reading hashes to its logged hash, compute the Merkle root
 with nvnm.merkle_root() in the logged order and run scripts/verify.py --checksum <root>. Hub'Eau keeps about one
