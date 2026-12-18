@@ -23,15 +23,17 @@ suggest that the Umweltbundesamt endorses your bot. Registry description, for ex
 one record per monitoring station per hour with PM10, PM2.5, NO2 and O3, from the Umweltbundesamt air data API.
 Source: Umweltbundesamt, data changed. Not affiliated with the Umweltbundesamt."
 
-Runs hourly, anchors once: each run reads the last three hours and SKIP_ANCHORED skips any station-hour already in
-the registry, even after a restart. If a value arrives late or is corrected, the station-hour is anchored again with
-the new data (same key, new hash), so the chain keeps each version.
+Runs hourly, anchors once: each run reads the last eight hours, because hours are often published two to three hours
+late and some stations report several hours after the rest, and SKIP_ANCHORED skips any station-hour already in the
+registry, even after a restart. If a value arrives late or is corrected, the station-hour is anchored again with the
+new data (same key, new hash), so the chain keeps each version.
 
 Verify a record: request the airquality feed for that hour (date_from and date_to = the hour's date, time_from and
 time_to = the hour of its end, 1 to 24, German local time), pass the station's entry to build() with the station and
 component tables, and run scripts/verify.py --json. If the value has since changed, use the copy the bot keeps in
 data/<registry>/.
 """
+import http.client
 import json
 import math
 import time
@@ -42,7 +44,7 @@ from datetime import datetime, timedelta, timezone
 try:
     from zoneinfo import ZoneInfo
     BERLIN = ZoneInfo("Europe/Berlin")
-except Exception:  # no time zone database: CET, the three-hour window absorbs the summer hour
+except Exception:  # no time zone database: CET, the eight-hour window absorbs the summer hour
     BERLIN = timezone(timedelta(hours=1))
 
 NAME = "germany-air-quality"
@@ -52,10 +54,10 @@ DESCRIPTION = ("Germany's air quality, one record per monitoring station per hou
 DEFAULT_EVERY = 3600        # seconds; stations publish hourly averages
 BATCH = 1                   # one transaction per station-hour, about 400 a run
 PUBLIC = False              # hash only
-SKIP_ANCHORED = True        # each run reads the last three hours: anchor each version once
+SKIP_ANCHORED = True        # each run reads the last eight hours: anchor each version once
 
 API = "https://luftdaten.umweltbundesamt.de/api/air-data/v4"
-HOURS = 3
+HOURS = 8                   # publishing lags two to three hours, and some stations come in later still
 _meta = {"stations": {}, "components": {}, "at": 0.0}
 
 
@@ -71,9 +73,14 @@ def _tables(force=False):
     if not force and _meta["stations"] and time.time() - _meta["at"] < 86400:
         return _meta["stations"], _meta["components"]
     today = datetime.now(BERLIN)
-    meta = _get("meta/json", {"use": "measure", "lang": "en",  # stations come back only for days with data
-                              "date_from": (today - timedelta(days=1)).strftime("%Y-%m-%d"),
-                              "date_to": today.strftime("%Y-%m-%d")})
+    try:
+        meta = _get("meta/json", {"use": "measure", "lang": "en",  # stations come back only for days with data
+                                  "date_from": (today - timedelta(days=1)).strftime("%Y-%m-%d"),
+                                  "date_to": today.strftime("%Y-%m-%d")})
+    except (OSError, ValueError, http.client.HTTPException):
+        if _meta["stations"]:  # a failed refresh keeps the cached tables; it is tried again next run
+            return _meta["stations"], _meta["components"]
+        raise
     stations = {}
     for sid, s in (meta.get("stations") or {}).items():
         try:  # fields per the API doc: id, code, name, city, ..., lon 7, lat 8, ..., network 12, setting 14, type 16
