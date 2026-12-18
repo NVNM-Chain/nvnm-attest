@@ -66,9 +66,9 @@ def _get(path, params):
         return json.loads(r.read().decode("utf-8"))
 
 
-def _tables():
-    """Station and component tables, refreshed once a day."""
-    if _meta["stations"] and time.time() - _meta["at"] < 86400:
+def _tables(force=False):
+    """Station and component tables, refreshed once a day, or now when force is set."""
+    if not force and _meta["stations"] and time.time() - _meta["at"] < 86400:
         return _meta["stations"], _meta["components"]
     today = datetime.now(BERLIN)
     meta = _get("meta/json", {"use": "measure", "lang": "en",  # stations come back only for days with data
@@ -117,6 +117,8 @@ def fetch():
     if now.hour == 0:  # the hour ending at midnight belongs to the day before
         params["date_to"] = (now - timedelta(days=1)).strftime("%Y-%m-%d")
     data = _get("airquality/json", params).get("data") or {}
+    if any(str(sid) not in stations for sid in data):  # a new or returning station: refresh once
+        stations, components = _tables(force=True)
     items = {}
     for sid, hours in data.items():
         station = stations.get(str(sid))
