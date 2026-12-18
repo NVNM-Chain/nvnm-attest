@@ -83,9 +83,9 @@ def _tables(force=False):
             continue
     components = {cid: c[1] for cid, c in (meta.get("components") or {}).items()
                   if isinstance(c, list) and len(c) > 1}
-    if stations:  # don't cache an empty table: try again next run
+    if stations:  # an empty answer keeps the previous tables, and the refresh is tried again next run
         _meta.update(stations=stations, components=components, at=time.time())
-    return stations, components
+    return _meta["stations"], _meta["components"]
 
 
 def build(station, start, entry, components):
