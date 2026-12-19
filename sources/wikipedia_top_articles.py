@@ -21,8 +21,9 @@ Runs hourly: each run covers the last two days, so a day's ranking is anchored s
 (usually within a day). A published ranking doesn't change, so it is kept in memory and only days not yet published
 are requested again; the API rate-limits hard, so requests are spaced a second apart and a 429 is retried once
 after the wait the API asks for (Retry-After in seconds or as a date; a wait over a minute is left to the next
-run). SKIP_ANCHORED skips any record already in the registry, even after a restart. A day that is not published
-yet is skipped quietly; a wiki that fails is skipped and the others still return.
+run, and no new request is sent until the wait is over). SKIP_ANCHORED skips any record already in the registry,
+even after a restart. A day that is not published yet is skipped quietly; a wiki that fails is skipped and the
+others still return.
 
 Verify a record: fetch the feed for its wiki and day, pass the article at that rank to build() with the wiki and day,
 and run scripts/verify.py --json.
@@ -53,6 +54,7 @@ DAYS = 2
 PAUSE = 1.0                 # seconds between requests
 MAX_WAIT = 60               # longest Retry-After to wait for within a run; longer waits are left to the next run
 _published = {}             # (wiki, day) -> that day's ranking, once published (it doesn't change)
+_cooldown = 0.0             # time.time() before which no new request is sent, after a 429
 
 
 def build(wiki, day, article):
@@ -61,9 +63,15 @@ def build(wiki, day, article):
         "wiki": wiki,
         "day": day,
         "rank": int(article["rank"]),
-        "article": article["article"],
+        "article": _title(article["article"]),
         "views": int(article["views"]),
     }
+
+
+def _title(value):
+    if not isinstance(value, str) or not value:
+        raise TypeError("article title must be a non-empty string")
+    return value
 
 
 def _top(wiki, day):
@@ -103,6 +111,7 @@ def _retry_after(value):
 
 
 def fetch():
+    global _cooldown
     today = datetime.now(timezone.utc).date()
     days = [(today - timedelta(days=back)).isoformat() for back in range(1, DAYS + 1)]
     for old in [k for k in _published if k[1] not in days]:
@@ -112,10 +121,15 @@ def fetch():
         for wiki in WIKIS:
             articles = _published.get((wiki, day))
             if articles is None:
+                if time.time() < _cooldown:  # the API asked for a break: only cached rankings this run
+                    failed.append(f"{wiki} {day} (rate limited)")
+                    continue
                 time.sleep(PAUSE)  # stay under the API's rate limit
                 try:
                     articles = _published[(wiki, day)] = _top(wiki, day)  # a published day never changes
                 except urllib.error.HTTPError as e:
+                    if e.code == 429:
+                        _cooldown = time.time() + _retry_after(e.headers.get("Retry-After"))
                     if e.code != 404:  # 404: that day isn't published yet
                         failed.append(f"{wiki} {day} ({e})")
                     continue
