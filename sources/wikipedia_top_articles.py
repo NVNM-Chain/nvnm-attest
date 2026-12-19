@@ -20,8 +20,9 @@ with the Wikimedia Foundation."
 Runs hourly: each run covers the last two days, so a day's ranking is anchored soon after Wikimedia publishes it
 (usually within a day). A published ranking doesn't change, so it is kept in memory and only days not yet published
 are requested again; the API rate-limits hard, so requests are spaced a second apart and a 429 is retried once
-after the wait the API asks for. SKIP_ANCHORED skips any record already in the registry, even after a restart. A
-day that is not published yet is skipped quietly; a wiki that fails is skipped and the others still return.
+after the wait the API asks for (Retry-After in seconds or as a date; a wait over a minute is left to the next
+run). SKIP_ANCHORED skips any record already in the registry, even after a restart. A day that is not published
+yet is skipped quietly; a wiki that fails is skipped and the others still return.
 
 Verify a record: fetch the feed for its wiki and day, pass the article at that rank to build() with the wiki and day,
 and run scripts/verify.py --json.
@@ -34,6 +35,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 NAME = "wikipedia-top-articles"
 DESCRIPTION = ("Wikipedia's most viewed articles each day, top 100 in 12 languages, from the Wikimedia pageviews API "
@@ -49,6 +51,7 @@ WIKIS = ("en.wikipedia", "de.wikipedia", "fr.wikipedia", "es.wikipedia", "ja.wik
 TOP = 100
 DAYS = 2
 PAUSE = 1.0                 # seconds between requests
+MAX_WAIT = 60               # longest Retry-After to wait for within a run; longer waits are left to the next run
 _published = {}             # (wiki, day) -> that day's ranking, once published (it doesn't change)
 
 
@@ -64,7 +67,8 @@ def build(wiki, day, article):
 
 
 def _top(wiki, day):
-    """The day's ranking for one wiki. On 429, waits as the API asks (at most a minute) and tries once more."""
+    """The day's ranking for one wiki. On 429, waits as long as the API asks and tries once more; if it asks for
+    more than MAX_WAIT seconds, gives up for this run instead."""
     url = f"{API}/{wiki}/all-access/{day.replace('-', '/')}"
     for attempt in (1, 2):
         req = urllib.request.Request(url, headers={"User-Agent": "nvnm-attest"})
@@ -75,11 +79,27 @@ def _top(wiki, day):
         except urllib.error.HTTPError as e:
             if e.code != 429 or attempt == 2:
                 raise
-            try:
-                wait = float(e.headers.get("Retry-After", PAUSE))
-            except (TypeError, ValueError):
-                wait = PAUSE
-            time.sleep(min(max(wait, PAUSE), 60))
+            wait = _retry_after(e.headers.get("Retry-After"))
+            if wait > MAX_WAIT:
+                raise  # the API wants a longer break: skip this ranking, the next run asks again
+            time.sleep(wait)
+
+
+def _retry_after(value):
+    """Seconds to wait from a Retry-After header, in seconds or as an HTTP date; at least PAUSE."""
+    if not value:
+        return PAUSE
+    try:
+        wait = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return PAUSE
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        wait = (when - datetime.now(timezone.utc)).total_seconds()
+    return max(wait, PAUSE)
 
 
 def fetch():
