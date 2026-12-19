@@ -1,0 +1,114 @@
+"""Wikipedia's most viewed articles each day, top 100 in 12 languages, from the Wikimedia pageviews API. CC0, no key.
+
+Every day Wikimedia publishes the 1,000 most viewed pages of each Wikipedia for the day before. A record holds one
+place in one ranking: the Wikipedia (for example en.wikipedia), the day (UTC), the rank, the page title as
+published (underscores for spaces; special pages such as Main_Page are included, as published) and its views
+across all access methods. key = wiki + day + title (ties share a rank, so the rank alone isn't unique). This
+source keeps the top 100 of 12 large Wikipedias (ties at rank 100 included), about 1,200 records a day: a daily
+record of what the world looked up, language by language.
+
+Feed: https://wikimedia.org/api/rest_v1/metrics/pageviews/top/<wiki>/all-access/<yyyy>/<mm>/<dd> (one request per
+wiki per day). Docs: https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/
+
+Licence: CC0, public domain dedication ("All Analytics datasets are available under the Creative Commons CC0
+dedication", https://dumps.wikimedia.org/other/analytics/). Source: Wikimedia pageviews. Don't suggest that the
+Wikimedia Foundation endorses your bot. Registry description, for example: "Wikipedia's most viewed articles each
+day, top 100 in 12 languages, from the Wikimedia pageviews API (CC0). Source: Wikimedia pageviews. Not affiliated
+with the Wikimedia Foundation."
+
+Runs hourly: each run covers the last two days, so a day's ranking is anchored soon after Wikimedia publishes it
+(usually within a day). A published ranking doesn't change, so it is kept in memory and only days not yet published
+are requested again; the API rate-limits hard, so requests are spaced a second apart and a 429 is retried once
+after the wait the API asks for. SKIP_ANCHORED skips any record already in the registry, even after a restart. A
+day that is not published yet is skipped quietly; a wiki that fails is skipped and the others still return.
+
+Verify a record: fetch the feed for its wiki and day, pass the article at that rank to build() with the wiki and day,
+and run scripts/verify.py --json.
+"""
+import http.client
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+NAME = "wikipedia-top-articles"
+DESCRIPTION = ("Wikipedia's most viewed articles each day, top 100 in 12 languages, from the Wikimedia pageviews API "
+               "(CC0). Source: Wikimedia pageviews. Not affiliated with the Wikimedia Foundation.")
+DEFAULT_EVERY = 3600        # seconds; each day's ranking appears once, some time the next day
+BATCH = 1                   # one transaction per ranked article, about 1,200 a day
+PUBLIC = False              # hash only
+SKIP_ANCHORED = True        # each run reads the last two days: anchor each place once
+
+API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/top"
+WIKIS = ("en.wikipedia", "de.wikipedia", "fr.wikipedia", "es.wikipedia", "ja.wikipedia", "ru.wikipedia",
+         "it.wikipedia", "zh.wikipedia", "pt.wikipedia", "pl.wikipedia", "ar.wikipedia", "nl.wikipedia")
+TOP = 100
+DAYS = 2
+PAUSE = 1.0                 # seconds between requests
+_published = {}             # (wiki, day) -> that day's ranking, once published (it doesn't change)
+
+
+def build(wiki, day, article):
+    """One record. day is 'YYYY-MM-DD'; article is one item of the feed's articles list."""
+    return {
+        "wiki": wiki,
+        "day": day,
+        "rank": int(article["rank"]),
+        "article": article["article"],
+        "views": int(article["views"]),
+    }
+
+
+def _top(wiki, day):
+    """The day's ranking for one wiki. On 429, waits as the API asks (at most a minute) and tries once more."""
+    url = f"{API}/{wiki}/all-access/{day.replace('-', '/')}"
+    for attempt in (1, 2):
+        req = urllib.request.Request(url, headers={"User-Agent": "nvnm-attest"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                items = json.loads(r.read().decode("utf-8")).get("items") or []
+            return items[0].get("articles") or [] if items else []
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 2:
+                raise
+            try:
+                wait = float(e.headers.get("Retry-After", PAUSE))
+            except (TypeError, ValueError):
+                wait = PAUSE
+            time.sleep(min(max(wait, PAUSE), 60))
+
+
+def fetch():
+    today = datetime.now(timezone.utc).date()
+    days = [(today - timedelta(days=back)).isoformat() for back in range(1, DAYS + 1)]
+    for old in [k for k in _published if k[1] not in days]:
+        del _published[old]  # forget rankings that left the window
+    records, failed = {}, []
+    for day in days:
+        for wiki in WIKIS:
+            articles = _published.get((wiki, day))
+            if articles is None:
+                time.sleep(PAUSE)  # stay under the API's rate limit
+                try:
+                    articles = _published[(wiki, day)] = _top(wiki, day)  # a published day never changes
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:  # 404: that day isn't published yet
+                        failed.append(f"{wiki} {day} ({e})")
+                    continue
+                except (OSError, ValueError, http.client.HTTPException) as e:
+                    failed.append(f"{wiki} {day} ({e})")
+                    continue
+            for article in articles:
+                try:
+                    record = build(wiki, day, article)
+                except (KeyError, TypeError, ValueError):
+                    continue  # a malformed entry must not block the others
+                if record["rank"] <= TOP:
+                    title = urllib.parse.quote(record["article"], safe="")  # no spaces or colons in the urn
+                    records[f"wikitop:{wiki}:{day}:{title}"] = record
+    if failed:
+        print("  wikipedia: skipped " + "; ".join(failed[:5]), file=sys.stderr)
+    return [{"key": k, "uri": f"urn:{k}", "data": records[k]} for k in sorted(records)]
