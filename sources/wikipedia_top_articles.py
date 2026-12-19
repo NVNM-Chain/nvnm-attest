@@ -3,7 +3,8 @@
 Every day Wikimedia publishes the 1,000 most viewed pages of each Wikipedia for the day before. A record holds one
 place in one ranking: the Wikipedia (for example en.wikipedia), the day (UTC), the rank, the page title as
 published (underscores for spaces; special pages such as Main_Page are included, as published) and its views
-across all access methods. key = wiki + day + title (ties share a rank, so the rank alone isn't unique). This
+across all access methods. key = wiki + day + the first 16 hex digits of the title's SHA-256 (ties share a rank,
+so the rank alone isn't unique, and a digest keeps the key short for long or non-Latin titles). This
 source keeps the top 100 of 12 large Wikipedias (ties at rank 100 included), about 1,200 records a day: a daily
 record of what the world looked up, language by language.
 
@@ -25,12 +26,12 @@ day that is not published yet is skipped quietly; a wiki that fails is skipped a
 Verify a record: fetch the feed for its wiki and day, pass the article at that rank to build() with the wiki and day,
 and run scripts/verify.py --json.
 """
+import hashlib
 import http.client
 import json
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -107,7 +108,9 @@ def fetch():
                 except (KeyError, TypeError, ValueError):
                     continue  # a malformed entry must not block the others
                 if record["rank"] <= TOP:
-                    title = urllib.parse.quote(record["article"], safe="")  # no spaces or colons in the urn
+                    # a short digest of the title keeps the key and urn small on chain (titles can be long and
+                    # non-Latin); the title itself is in the record
+                    title = hashlib.sha256(record["article"].encode("utf-8")).hexdigest()[:16]
                     records[f"wikitop:{wiki}:{day}:{title}"] = record
     if failed:
         print("  wikipedia: skipped " + "; ".join(failed[:5]), file=sys.stderr)
