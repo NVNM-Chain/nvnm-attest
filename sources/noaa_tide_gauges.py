@@ -23,8 +23,10 @@ Registry description, for example: "US tide gauge water levels, every 6 minutes 
 per station per hour, from NOAA CO-OPS public data. Source: NOAA CO-OPS. Not affiliated with NOAA."
 
 Runs hourly: each run reads the last 6 complete hours (an hour counts as complete an hour after it ends, so late
-readings are in) and SKIP_ANCHORED skips any station hour already in the registry, even after a restart. About 290
-transactions an hour. A station that fails or has no data is skipped and the others still return.
+readings are in) and SKIP_ANCHORED skips any record already in the registry, even after a restart. SKIP_ANCHORED
+compares the record's hash, not its key: if a reading arrives late or NOAA corrects one while the hour is still in
+the window, the changed record is anchored again as a new version under the same key. About 290 transactions an
+hour, plus any such revisions. A station that fails or has no data is skipped and the others still return.
 
 Verify a record: request the feed for its station and datum with begin_date and end_date set to the hour
 (<yyyyMMdd HH>:00 to <yyyyMMdd HH>:54), pass the response to build() with the datum and hour, and run
@@ -43,9 +45,9 @@ NAME = "noaa-tide-gauges"
 DESCRIPTION = ("US tide gauge water levels, every 6 minutes at about 290 stations, one record per station per hour, "
                "from NOAA CO-OPS public data. Source: NOAA CO-OPS. Not affiliated with NOAA.")
 DEFAULT_EVERY = 3600        # seconds; each run finds one new complete hour per station
-BATCH = 1                   # one transaction per station hour, about 290 an hour
+BATCH = 1                   # one transaction per station hour, about 290 an hour plus revisions
 PUBLIC = False              # hash only: ten readings make metadata too large to keep on chain
-SKIP_ANCHORED = True        # each run reads the last 6 hours: anchor each station hour once
+SKIP_ANCHORED = True        # each run reads the last 6 hours: anchor each version of a station hour once
 
 API = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 STATIONS = "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=waterlevels"
