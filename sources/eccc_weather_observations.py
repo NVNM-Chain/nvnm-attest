@@ -22,10 +22,11 @@ Source: Environment and Climate Change Canada. Not affiliated with Environment a
 
 Runs hourly: each run reads the 3 hours from 2 to 4 hours ago (the newest hour is still being filled in for the
 first hour or so) and SKIP_ANCHORED skips any record already in the registry, even after a restart. SKIP_ANCHORED
-compares hashes: if ECCC changes an observation while its hour is still in the window, the changed record is
-anchored again as a new version under the same key. About 530 records an hour. An hour that fails is read again by
-the next run while it is in the window; if every hour fails, the run fails, so the bot retries in 10 minutes
-instead of an hour.
+compares hashes, not keys: if ECCC changes an observation while its hour is still in the window, the changed data
+has a new checksum, so it is anchored as a separate record (with its own record id, carrying the same key in its
+metadata) and the earlier record stays as it was; the chain does not link the two. About 530 records an hour. An
+hour that fails is read again by the next run while it is in the window; if every hour fails, the run fails, so
+the bot retries in 10 minutes instead of an hour.
 
 Verify a record: request https://api.weather.gc.ca/collections/swob-realtime/items/<id>?f=json (the API keeps
 about 30 days), pass the response to build(), and run scripts/verify.py --json. After that, use the copy the bot
@@ -46,7 +47,7 @@ DESCRIPTION = ("Canada's hourly weather at about 530 automatic ECCC stations, on
 DEFAULT_EVERY = 3600        # seconds; stations report hourly
 BATCH = 1                   # one transaction per station and hour, about 530 an hour
 PUBLIC = False              # hash only: an observation is several kilobytes
-SKIP_ANCHORED = True        # each run reads 3 hours: anchor each version of a station hour once
+SKIP_ANCHORED = True        # each run reads 3 hours: anchor each distinct observation once
 
 API = "https://api.weather.gc.ca/collections/swob-realtime/items"
 FIRST, LAST = 2, 4          # hours ago: the window read each run
