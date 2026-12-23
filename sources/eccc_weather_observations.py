@@ -24,7 +24,8 @@ Runs hourly: each run reads the 3 hours from 2 to 4 hours ago (the newest hour i
 first hour or so) and SKIP_ANCHORED skips any record already in the registry, even after a restart. SKIP_ANCHORED
 compares hashes: if ECCC changes an observation while its hour is still in the window, the changed record is
 anchored again as a new version under the same key. About 530 records an hour. An hour that fails is read again by
-the next run while it is in the window.
+the next run while it is in the window; if every hour fails, the run fails, so the bot retries in 10 minutes
+instead of an hour.
 
 Verify a record: request https://api.weather.gc.ca/collections/swob-realtime/items/<id>?f=json (the API keeps
 about 30 days), pass the response to build(), and run scripts/verify.py --json. After that, use the copy the bot
@@ -101,6 +102,8 @@ def fetch():
                 continue  # a partner's station: see the licence note above
             records[f"swob:{station}:{when:%Y%m%d%H}"] = record
         time.sleep(PAUSE)
+    if len(failed) == LAST - FIRST + 1:  # nothing read: fail the run, so the bot retries soon instead of in an hour
+        raise RuntimeError("eccc observations: every hour failed: " + "; ".join(failed))
     if failed:
         print("  eccc observations: skipped " + "; ".join(failed), file=sys.stderr)
     return [{"key": k, "uri": f"urn:{k}", "data": records[k]} for k in sorted(records)]
