@@ -5,7 +5,8 @@ us. NOAA's Space Weather Prediction Center (SWPC) publishes their readings every
 density and temperature) and the interplanetary magnetic field (total field Bt and its components, Bz included; a
 strong southward Bz drives geomagnetic storms and aurora). Several spacecraft report (SOLAR1, ACE and IMAP); each row
 says which one and whether it is the one SWPC uses ("active"). A record holds one minute: all plasma rows and all
-magnetic field rows for that minute, sorted by spacecraft, exactly as SWPC published them. key = minute.
+magnetic field rows for that minute, sorted by spacecraft, time and content, exactly as SWPC published them.
+key = minute.
 
 Feeds: https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json and
 https://services.swpc.noaa.gov/json/rtsw/rtsw_mag_1m.json (the last 24 hours, one row per spacecraft per minute).
@@ -59,7 +60,10 @@ def _minute(row):
 def build(minute, wind_rows, mag_rows):
     """One record: minute is 'YYYY-MM-DDTHH:MM' (UTC); the rows are that minute's rows from each feed."""
     def pick(rows):
-        return sorted((r for r in rows if _minute(r) == minute), key=lambda r: (r["source"], r["time_tag"]))
+        # a spacecraft can publish two rows for one minute (one of them empty), so the whole row breaks ties:
+        # without it their order follows the feed, which changes, and the same data would hash differently
+        return sorted((r for r in rows if _minute(r) == minute),
+                      key=lambda r: (r["source"], r["time_tag"], json.dumps(r, sort_keys=True)))
     return {"minute": minute, "wind": pick(wind_rows), "mag": pick(mag_rows)}
 
 
